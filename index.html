@@ -161,15 +161,10 @@ const MAX_PIXELS = 1_500_000;                   // hard ceiling on the render su
 const LS = 'fx-wasm-settings';
 
 /* ---------------- environment checks ---------------- */
-const hasJspi = typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
 const checks = [
   { ok: self.crossOriginIsolated, bad: true,
     t: 'Cross-origin isolation', d: 'Required for threads. Reload once if this was just enabled.' },
   { ok: typeof SharedArrayBuffer !== 'undefined', bad: true, t: 'SharedArrayBuffer' },
-  { ok: hasJspi, bad: true, t: 'WebAssembly JSPI',
-    d: /firefox/i.test(navigator.userAgent)
-      ? 'In Firefox, set javascript.options.wasm_js_promise_integration to true in about:config, then reload.'
-      : 'Use a recent Chrome or Edge.' },
   { ok: 'storage' in navigator && !!navigator.storage?.getDirectory, warn: true, t: 'Persistent profile (OPFS)',
     d: 'Unavailable: browsing data will not be kept between visits.' },
   { ok: !navigator.deviceMemory || navigator.deviceMemory >= 4, warn: true,
