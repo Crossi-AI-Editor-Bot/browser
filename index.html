@@ -3,79 +3,341 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Firefox, in your browser</title>
-<link rel="icon" href="logo.webp">
+<title>Firefox in WebAssembly</title>
+<meta name="description" content="The Gecko engine from Firefox, running entirely inside this tab with WebAssembly. Memory is capped at 2 GB.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23ff7139'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%23592acb'/%3E%3C/svg%3E">
 <script>
-// GitHub Pages can't send COOP/COEP headers, so a service worker adds them (then reloads once).
-if (!self.crossOriginIsolated && "serviceWorker" in navigator && !sessionStorage.getItem("coi-tried")) {
-  sessionStorage.setItem("coi-tried", "1");
-  navigator.serviceWorker.register("coi-sw.js").then((r) => {
-    if (r.active && !navigator.serviceWorker.controller) location.reload();
-    else navigator.serviceWorker.addEventListener("controllerchange", () => location.reload());
-  });
-}
+  // Hosts without COOP/COEP headers: install a tiny service worker that adds them, then reload once.
+  if (!self.crossOriginIsolated && 'serviceWorker' in navigator && !sessionStorage.getItem('coi-tried')) {
+    sessionStorage.setItem('coi-tried', '1');
+    navigator.serviceWorker.register('coi-serviceworker.js').then((reg) => {
+      const go = () => location.reload();
+      if (reg.active) go();
+      else (reg.installing || reg.waiting)?.addEventListener('statechange', function () { if (this.state === 'activated') go(); });
+    }).catch(() => {});
+  }
 </script>
 <style>
-:root{--bg:#120d1f;--card:#1c1530;--line:#33284f;--tx:#f4f0ff;--mut:#a79cc4;--o:#ff7139;--p:#9059ff;--ok:#4ade80;--no:#f87171}
-*{box-sizing:border-box}
-html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-body{background:radial-gradient(900px 500px at 15% -10%,#ff713933,transparent),radial-gradient(800px 600px at 100% 10%,#9059ff33,transparent),var(--bg)}
-#landing{min-height:100%;display:grid;place-items:center;padding:24px}
-.wrap{max-width:720px;width:100%}
-.logo{width:88px;height:88px;border-radius:22px;display:block;margin:0 0 20px;box-shadow:0 10px 40px #ff713955}
-h1{font-size:clamp(34px,6vw,56px);line-height:1.05;margin:0 0 12px;letter-spacing:-.02em}
-h1 span{background:linear-gradient(90deg,var(--o),var(--p));-webkit-background-clip:text;background-clip:text;color:transparent}
-p.lead{color:var(--mut);font-size:18px;margin:0 0 28px;max-width:56ch}
-.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px}
-.track{height:8px;background:#0006;border-radius:99px;overflow:hidden}
-#bar{height:100%;width:0;background:linear-gradient(90deg,var(--o),var(--p));transition:width .2s}
-#status{color:var(--mut);font-size:14px;margin:10px 0 16px;min-height:21px}
-button#start{font:inherit;font-weight:700;color:#fff;border:0;border-radius:12px;padding:14px 26px;cursor:pointer;background:linear-gradient(90deg,var(--o),#ff4f80);box-shadow:0 8px 24px #ff713944}
-button#start:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
-details{margin-top:18px;border-top:1px solid var(--line);padding-top:14px}
-summary{cursor:pointer;color:var(--mut)}
-label.row{display:flex;gap:10px;align-items:flex-start;margin:12px 0;font-size:15px}
-label.row small,.caps small{display:block;color:var(--mut)}
-input[type=text]{width:100%;margin-top:6px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:#0006;color:var(--tx);font:inherit}
-ul.caps{list-style:none;padding:0;margin:20px 0 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px}
-.caps li{background:#0004;border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:14px}
-.caps b{margin-right:4px}.caps .ok b{color:var(--ok)}.caps .no b{color:var(--no)}
-#mode{margin:16px 0 0;font-size:14px;color:var(--mut)}
-footer{margin-top:22px;color:var(--mut);font-size:13px}footer a{color:var(--o)}
-#screen{touch-action:none;display:none;position:fixed;inset:0;width:100vw;height:100vh;outline:0;background:#fff}
-#kbd-input{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px;resize:none;z-index:-1}
-#kbd-btn{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));width:54px;height:54px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--tx);font-size:24px;cursor:pointer;z-index:10;box-shadow:0 6px 20px #0008;display:none}
-#kbd-btn.on{background:linear-gradient(135deg,var(--o),var(--p));border-color:transparent}
-#kbd-btn.hint{border-color:var(--o);box-shadow:0 0 0 4px #ff713966,0 6px 20px #0008}
-body.running #kbd-btn:not([hidden]){display:block}
-body.running #screen{display:block}body.running #landing{display:none}
+  :root {
+    --ink: #14171c; --panel: #1b1f26; --raise: #232832; --line: #2c323d;
+    --text: #e8ebf0; --muted: #8e97a6; --accent: #8c6bff; --accent-2: #ff7139;
+    --ok: #4ec98a; --warn: #f2b04a; --bad: #ff6b6b;
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+      --ink: #f4f5f8; --panel: #ffffff; --raise: #eceef3; --line: #d9dde5;
+      --text: #1a1d23; --muted: #5d6675; --accent: #5b3dd6; --accent-2: #d9501a;
+      --ok: #1f9d62; --warn: #a86a00; --bad: #c9302c; color-scheme: light;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--ink); color: var(--text); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  button, input, select { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+
+  /* ---------- launcher ---------- */
+  #launch { height: 100%; overflow: auto; display: grid; place-items: center; padding: 24px; }
+  .sheet { width: min(560px, 100%); }
+  .sheet h1 { font-size: 30px; line-height: 1.15; margin: 0 0 8px; letter-spacing: -0.02em; font-weight: 700; }
+  .sheet p.lede { margin: 0 0 22px; color: var(--muted); max-width: 52ch; font-size: 15px; }
+  .checks { list-style: none; padding: 0; margin: 0 0 20px; display: grid; gap: 6px; }
+  .checks li { display: flex; gap: 10px; align-items: baseline; color: var(--muted); }
+  .checks .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; transform: translateY(-1px); }
+  .checks .ok .dot { background: var(--ok); } .checks .warn .dot { background: var(--warn); } .checks .bad .dot { background: var(--bad); }
+  .checks .ok { color: var(--text); } .checks .bad { color: var(--text); }
+  .checks small { display: block; color: var(--muted); }
+  fieldset { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin: 0 0 16px; background: var(--panel); }
+  legend { padding: 0 6px; color: var(--muted); }
+  .row { display: grid; grid-template-columns: 150px 1fr; gap: 10px; align-items: center; margin: 8px 0; }
+  .row > span { color: var(--muted); }
+  .row .hint { grid-column: 2; color: var(--muted); font-size: 12.5px; margin-top: -4px; }
+  input[type=text], select { width: 100%; background: var(--ink); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; }
+  .primary { width: 100%; padding: 12px 16px; border: 0; border-radius: 9px; background: var(--accent); color: #fff; font-weight: 600; font-size: 15px; cursor: pointer; }
+  .primary:disabled { opacity: .45; cursor: not-allowed; }
+  .progress { height: 6px; background: var(--raise); border-radius: 4px; overflow: hidden; margin: 14px 0 6px; }
+  .progress > i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .15s; }
+  #status { color: var(--muted); min-height: 1.4em; }
+  #log { margin-top: 10px; max-height: 120px; overflow: auto; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; color: var(--muted); white-space: pre-wrap; }
+
+  /* ---------- browser shell ---------- */
+  #app { height: 100%; display: grid; grid-template-rows: auto 1fr auto; }
+  .bar { display: flex; gap: 6px; align-items: center; padding: 7px 10px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .bar button { width: 32px; height: 32px; border: 0; border-radius: 7px; background: transparent; cursor: pointer; display: grid; place-items: center; }
+  .bar button:hover:not(:disabled) { background: var(--raise); }
+  .bar button:disabled { opacity: .35; cursor: default; }
+  .bar svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #url { flex: 1; min-width: 0; background: var(--ink); border: 1px solid var(--line); border-radius: 18px; padding: 7px 14px; }
+  #url:focus { border-color: var(--accent); outline: none; }
+  #stage { position: relative; background: #fff; min-height: 0; }
+  #screen { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; image-rendering: auto; background: #fff; }
+  #banner { position: absolute; left: 12px; right: 12px; top: 10px; z-index: 5; display: flex; gap: 12px; align-items: center; padding: 10px 14px; border-radius: 9px; background: var(--panel); color: var(--text); border: 1px solid var(--warn); box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+  #banner button { margin-left: auto; padding: 6px 12px; border: 0; border-radius: 7px; background: var(--accent); color: #fff; cursor: pointer; }
+  .foot { display: flex; gap: 16px; align-items: center; padding: 5px 12px; background: var(--panel); border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+  .meter { width: 120px; height: 6px; background: var(--raise); border-radius: 4px; overflow: hidden; }
+  .meter > i { display: block; height: 100%; width: 0; background: var(--ok); transition: width .4s, background .4s; }
+  .foot .sp { margin-left: auto; }
+  .foot button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 2px 6px; border-radius: 5px; }
+  .foot button:hover { background: var(--raise); color: var(--text); }
+  @media (max-width: 560px) { .row { grid-template-columns: 1fr; } .row .hint { grid-column: 1; } .meter { width: 70px; } }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
-<main id="landing"><div class="wrap">
-  <img class="logo" src="logo.webp" alt="">
-  <h1>Firefox, <span>inside your browser.</span></h1>
-  <p class="lead">The real Gecko engine and Firefox interface, compiled to WebAssembly and running entirely in this tab.</p>
-  <div class="card">
-    <div class="track"><div id="bar"></div></div>
-    <div id="status">Preparing…</div>
-    <button id="start" disabled>Loading…</button>
-    <details><summary>Advanced options</summary>
-      <label class="row"><input type="checkbox" id="opt-gpu"><span>GPU acceleration<small>Needs a browser with JSPI.</small></span></label>
-      <label class="row"><input type="checkbox" id="opt-jit"><span>Enable JIT<small>Experimental. Expect bugs.</small></span></label>
-      <label class="row" style="display:block">WISP server<small style="display:block;color:var(--mut)">WebSocket proxy that loads websites for the tabs. Required for browsing.</small>
-        <input type="text" id="opt-wisp" placeholder="wss://your-wisp-server/" spellcheck="false" autocomplete="off"></label>
-    </details>
-    <ul class="caps" id="caps"></ul>
-    <p id="mode"></p>
-    <details id="lastlog" hidden><summary>Log from the last session (send this if it crashed)</summary><pre id="lastlog-text" style="white-space:pre-wrap;word-break:break-all;font-size:12px;color:var(--mut);max-height:240px;overflow:auto"></pre></details>
+
+<main id="launch">
+  <div class="sheet">
+    <h1>Firefox’s engine, running in this tab</h1>
+    <p class="lede">Gecko is compiled to WebAssembly and renders web pages right here. Sites load through a WISP proxy. Engine memory is capped at 2 GB.</p>
+
+    <ul class="checks" id="checks"></ul>
+
+    <fieldset>
+      <legend>Settings</legend>
+      <label class="row"><span>WISP server</span><input type="text" id="wisp" spellcheck="false" autocomplete="off"></label>
+      <label class="row"><span>Picture quality</span>
+        <select id="quality">
+          <option value="0.5">Lowest memory (50%)</option>
+          <option value="0.75" selected>Balanced (75%)</option>
+          <option value="1">Sharp (100%)</option>
+        </select>
+        <span class="hint">Lower quality uses fewer pixels, so less memory and CPU. Pages still fill the window.</span>
+      </label>
+      <label class="row"><span>JavaScript JIT</span>
+        <select id="jit">
+          <option value="0" selected>Off — saves memory</option>
+          <option value="1">On — faster scripts</option>
+        </select>
+      </label>
+      <label class="row"><span>Worker threads</span>
+        <select id="pool">
+          <option value="0" selected>Default (20)</option>
+          <option value="14">Fewer (14)</option>
+          <option value="10">Minimum (10)</option>
+        </select>
+        <span class="hint">Fewer threads save memory but may slow heavy pages or stall startup. Change only if the default is too heavy.</span>
+      </label>
+    </fieldset>
+
+    <button class="primary" id="start" disabled>Start Firefox</button>
+    <div class="progress" aria-hidden="true"><i id="bar"></i></div>
+    <div id="status" role="status" aria-live="polite"></div>
+    <div id="log" hidden></div>
   </div>
-  <footer>Built on <a href="https://github.com/HeyPuter/firefox-wasm">HeyPuter/firefox-wasm</a>. Not affiliated with Mozilla. First load downloads about 50 MB.</footer>
-</div></main>
-<canvas id="screen" tabindex="0"></canvas>
-<textarea id="kbd-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Keyboard input"></textarea>
-<button id="kbd-btn" type="button" hidden aria-label="Show or hide keyboard">⌨</button>
-<script src="config.js"></script>
-<script type="module" src="app.js"></script>
+</main>
+
+<div id="app" hidden>
+  <div class="bar">
+    <button id="back" title="Back" aria-label="Back" disabled><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <button id="fwd" title="Forward" aria-label="Forward" disabled><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+    <button id="reload" title="Reload" aria-label="Reload"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></button>
+    <button id="home" title="Home" aria-label="Home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 10v10h12V10"/></svg></button>
+    <input id="url" type="text" spellcheck="false" autocomplete="off" placeholder="Search DuckDuckGo or enter an address" aria-label="Address">
+  </div>
+  <div id="stage">
+    <canvas id="screen" width="800" height="600" tabindex="0"></canvas>
+    <div id="banner" hidden><span id="banner-text"></span><button id="banner-btn">Restart engine</button></div>
+  </div>
+  <div class="foot">
+    <span>Engine memory</span><div class="meter" aria-hidden="true"><i id="mem-bar"></i></div><span id="mem-text">–</span>
+    <span id="tab-mem"></span>
+    <span class="sp" id="res"></span>
+    <button id="restart" title="Restart the engine to release all memory">Free memory</button>
+  </div>
+</div>
+
+<script type="module">
+import { Gecko } from './gecko.js';
+
+const $ = (id) => document.getElementById(id);
+const WASM_PARTS = ['wasm/gecko.wasm.zst.0', 'wasm/gecko.wasm.zst.1'];
+const WASM_TOTAL = 34096446;                    // bytes, used if a server omits Content-Length
+const HEAP_LIMIT = 2147418112;                  // matches the cap patched into gecko.js
+const DEFAULT_WISP = 'wss://wisp-server-workers.crossatrix-663.workers.dev';
+const HOME = 'https://duckduckgo.com/html/';    // light page, easy on memory
+const MAX_PIXELS = 1_500_000;                   // hard ceiling on the render surface (~1600x940)
+const LS = 'fx-wasm-settings';
+
+/* ---------------- environment checks ---------------- */
+const hasJspi = typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
+const checks = [
+  { ok: self.crossOriginIsolated, bad: true,
+    t: 'Cross-origin isolation', d: 'Required for threads. Reload once if this was just enabled.' },
+  { ok: typeof SharedArrayBuffer !== 'undefined', bad: true, t: 'SharedArrayBuffer' },
+  { ok: hasJspi, bad: true, t: 'WebAssembly JSPI',
+    d: /firefox/i.test(navigator.userAgent)
+      ? 'In Firefox, set javascript.options.wasm_js_promise_integration to true in about:config, then reload.'
+      : 'Use a recent Chrome or Edge.' },
+  { ok: 'storage' in navigator && !!navigator.storage?.getDirectory, warn: true, t: 'Persistent profile (OPFS)',
+    d: 'Unavailable: browsing data will not be kept between visits.' },
+  { ok: !navigator.deviceMemory || navigator.deviceMemory >= 4, warn: true,
+    t: navigator.deviceMemory ? `Device memory: about ${navigator.deviceMemory} GB` : 'Device memory unknown',
+    d: 'This device may struggle. Choose “Lowest memory”.' },
+];
+$('checks').innerHTML = checks.map((c) => {
+  const cls = c.ok ? 'ok' : c.bad ? 'bad' : 'warn';
+  return `<li class="${cls}"><span class="dot"></span><span>${c.t}${c.ok || !c.d ? '' : `<small>${c.d}</small>`}</span></li>`;
+}).join('');
+const canRun = checks.filter((c) => c.bad).every((c) => c.ok);
+
+/* ---------------- settings ---------------- */
+const saved = (() => { try { return JSON.parse(localStorage.getItem(LS) || '{}'); } catch { return {}; } })();
+$('wisp').value = saved.wisp || DEFAULT_WISP;
+for (const k of ['quality', 'jit', 'pool']) if (saved[k] != null) $(k).value = saved[k];
+const setStatus = (t) => { $('status').textContent = t; };
+const logEl = $('log');
+function log(s) {
+  logEl.hidden = false;
+  logEl.textContent += s + '\n';
+  const lines = logEl.textContent.split('\n');
+  if (lines.length > 80) logEl.textContent = lines.slice(-80).join('\n');
+  logEl.scrollTop = logEl.scrollHeight;
+}
+$('start').disabled = !canRun;
+setStatus(canRun ? 'Ready. Downloads about 34 MB once, then it is cached.' : 'This browser cannot run the engine yet. See the notes above.');
+
+/* ---------------- download the wasm in parts (progress + host size limits) ---------------- */
+async function fetchWasm(onProgress) {
+  const chunks = []; let loaded = 0;
+  for (const url of WASM_PARTS) {
+    const r = await fetch(url, { cache: 'force-cache' });
+    if (!r.ok) throw new Error(`${url} -> HTTP ${r.status}`);
+    const reader = r.body.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value); loaded += value.byteLength;
+      onProgress(loaded / WASM_TOTAL);
+    }
+  }
+  return URL.createObjectURL(new Blob(chunks, { type: 'application/octet-stream' }));
+}
+
+/* ---------------- render sizing ---------------- */
+let quality = 0.75;
+function surfaceSize() {
+  const r = $('stage').getBoundingClientRect();
+  let w = Math.max(320, r.width), h = Math.max(240, r.height);
+  let s = quality;
+  const px = w * h * s * s;
+  if (px > MAX_PIXELS) s *= Math.sqrt(MAX_PIXELS / px);
+  return [Math.max(320, Math.round(w * s)), Math.max(240, Math.round(h * s))];
+}
+
+/* ---------------- start ---------------- */
+let gecko, wasmUrl;
+$('start').onclick = async () => {
+  $('start').disabled = true;
+  const cfg = { wisp: $('wisp').value.trim() || DEFAULT_WISP, quality: $('quality').value, jit: $('jit').value, pool: $('pool').value };
+  localStorage.setItem(LS, JSON.stringify(cfg));
+  quality = parseFloat(cfg.quality);
+  for (const id of ['wisp', 'quality', 'jit', 'pool']) $(id).disabled = true;
+
+  try {
+    setStatus('Downloading engine…');
+    wasmUrl = await fetchWasm((p) => { $('bar').style.width = Math.min(95, p * 95) + '%'; setStatus(`Downloading engine… ${Math.round(p * 100)}%`); });
+
+    $('launch').hidden = true; $('app').hidden = false;       // canvas needs a real size before init
+    const [W, H] = surfaceSize();
+    if (+cfg.pool) globalThis.__GECKO_POOL = +cfg.pool;
+
+    const env = {
+      GECKO_STYLO_THREADS: '1',      // sequential style: lowest memory and, per the project's benchmarks, faster
+      GECKO_COARSE_CLOCK: '1',
+    };
+    if (cfg.jit !== '1') env.GECKO_NOWASMJIT = '1';             // skip wasm JIT: no compiled-code memory
+    // No GECKO_GPU: software compositing avoids WebGL surfaces and extra GPU-side copies.
+    // No GECKO_DISK_CACHE: HTTP cache stays in memory only (project default) -> no OPFS write traffic.
+
+    gecko = new Gecko({
+      canvas: $('screen'), width: W, height: H,
+      wasm: { url: wasmUrl, compressed: true },
+      wispUrl: cfg.wisp, env,
+      print: (s) => { log(s); },
+      printErr: (s) => { log(s); },
+    });
+    window.gecko = gecko;
+    setStatus('Starting engine…');
+    $('app').hidden = false;
+    await gecko.init();
+    URL.revokeObjectURL(wasmUrl); wasmUrl = null;               // drop the 34 MB blob
+    $('res').textContent = `${W}×${H}`;
+    startHud(); wireUi();
+    go(location.hash.slice(1) ? decodeURIComponent(location.hash.slice(1)) : HOME, true);
+  } catch (e) {
+    console.error(e);
+    $('launch').hidden = false; $('app').hidden = true;
+    setStatus('Could not start: ' + (e?.message || e));
+    $('start').disabled = false; $('start').textContent = 'Try again';
+    $('start').onclick = () => location.reload();
+  }
+};
+
+/* ---------------- browser shell ---------------- */
+const hist = []; let pos = -1;
+function normalize(input) {
+  const s = input.trim();
+  if (!s) return '';
+  if (/^(https?|data|about|file|view-source):/i.test(s)) return s;
+  if (!/\s/.test(s) && (/^[\w-]+(\.[\w-]+)+(:\d+)?([/?#].*)?$/.test(s) || /^localhost(:\d+)?([/?#].*)?$/.test(s))) return 'https://' + s;
+  return 'https://duckduckgo.com/html/?q=' + encodeURIComponent(s);
+}
+function sync() {
+  $('back').disabled = pos <= 0; $('fwd').disabled = pos >= hist.length - 1;
+  $('url').value = hist[pos] || '';
+  try { history.replaceState(null, '', '#' + encodeURIComponent(hist[pos] || '')); } catch {}
+}
+function go(url, push) {
+  const u = normalize(url); if (!u) return;
+  if (push !== false) { hist.splice(pos + 1); hist.push(u); pos = hist.length - 1; }
+  sync(); gecko.load(u); $('screen').focus();
+}
+function wireUi() {
+  $('url').addEventListener('keydown', (e) => { if (e.key === 'Enter') go($('url').value, true); });
+  $('url').addEventListener('focus', () => $('url').select());
+  $('back').onclick = () => { if (pos > 0) { pos--; sync(); gecko.load(hist[pos]); } };
+  $('fwd').onclick = () => { if (pos < hist.length - 1) { pos++; sync(); gecko.load(hist[pos]); } };
+  $('reload').onclick = () => gecko.load(hist[pos]);
+  $('home').onclick = () => go(HOME, true);
+  $('restart').onclick = () => { if (confirm('Restart the engine? This closes the page and releases all memory.')) location.reload(); };
+  $('banner-btn').onclick = () => location.reload();
+  document.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'l') { e.preventDefault(); $('url').focus(); }
+  });
+  let t;
+  new ResizeObserver(() => { clearTimeout(t); t = setTimeout(() => {
+    const [w, h] = surfaceSize(); gecko.resize(w, h); $('res').textContent = `${w}×${h}`;
+  }, 250); }).observe($('stage'));
+}
+
+/* ---------------- memory HUD ---------------- */
+const fmt = (b) => b >= 1073741824 ? (b / 1073741824).toFixed(2) + ' GB' : Math.round(b / 1048576) + ' MB';
+function startHud() {
+  const tick = () => {
+    try {
+      const used = gecko.mod.HEAPU8.byteLength;                 // current wasm linear-memory size
+      const frac = Math.min(1, used / HEAP_LIMIT);
+      $('mem-bar').style.width = (frac * 100) + '%';
+      $('mem-bar').style.background = frac > .9 ? 'var(--bad)' : frac > .75 ? 'var(--warn)' : 'var(--ok)';
+      $('mem-text').textContent = `${fmt(used)} of 2 GB`;
+      if (frac > .9) {
+        $('banner-text').textContent = 'The engine is close to its 2 GB limit. Restart it to free memory before it runs out.';
+        $('banner').hidden = false;
+      }
+    } catch {}
+  };
+  tick(); setInterval(tick, 2000);
+  // Whole-tab figure (Chrome, cross-origin isolated pages only). Sampled rarely because it is costly.
+  if (performance.measureUserAgentSpecificMemory) {
+    const total = async () => {
+      try { const m = await performance.measureUserAgentSpecificMemory(); $('tab-mem').textContent = `Tab total ${fmt(m.bytes)}`; } catch {}
+      setTimeout(total, 30000 + Math.random() * 10000);
+    };
+    setTimeout(total, 8000);
+  }
+}
+</script>
 </body>
 </html>

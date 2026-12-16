@@ -1,1 +1,0 @@
-{"type":"module","scripts":{"start":"node server.mjs"},"dependencies":{"@mercuryworkshop/wisp-js":"^0.4.1"}}
