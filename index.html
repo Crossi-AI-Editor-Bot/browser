@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Website Unblocker</title>
+<title>Firefox, in your browser</title>
 <link rel="icon" href="logo.webp">
 <script>
 // GitHub Pages can't send COOP/COEP headers, so a service worker adds them (then reloads once).
@@ -42,7 +42,12 @@ ul.caps{list-style:none;padding:0;margin:20px 0 0;display:grid;grid-template-col
 .caps b{margin-right:4px}.caps .ok b{color:var(--ok)}.caps .no b{color:var(--no)}
 #mode{margin:16px 0 0;font-size:14px;color:var(--mut)}
 footer{margin-top:22px;color:var(--mut);font-size:13px}footer a{color:var(--o)}
-#screen{display:none;position:fixed;inset:0;width:100vw;height:100vh;outline:0;background:#fff}
+#screen{touch-action:none;display:none;position:fixed;inset:0;width:100vw;height:100vh;outline:0;background:#fff}
+#kbd-input{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px;resize:none;z-index:-1}
+#kbd-btn{position:fixed;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));width:54px;height:54px;border-radius:50%;border:1px solid var(--line);background:var(--card);color:var(--tx);font-size:24px;cursor:pointer;z-index:10;box-shadow:0 6px 20px #0008;display:none}
+#kbd-btn.on{background:linear-gradient(135deg,var(--o),var(--p));border-color:transparent}
+#kbd-btn.hint{border-color:var(--o);box-shadow:0 0 0 4px #ff713966,0 6px 20px #0008}
+body.running #kbd-btn:not([hidden]){display:block}
 body.running #screen{display:block}body.running #landing{display:none}
 </style>
 </head>
@@ -67,6 +72,8 @@ body.running #screen{display:block}body.running #landing{display:none}
   <footer>Built on <a href="https://github.com/HeyPuter/firefox-wasm">HeyPuter/firefox-wasm</a>. Not affiliated with Mozilla. First load downloads about 50 MB.</footer>
 </div></main>
 <canvas id="screen" tabindex="0"></canvas>
+<textarea id="kbd-input" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Keyboard input"></textarea>
+<button id="kbd-btn" type="button" hidden aria-label="Show or hide keyboard">⌨</button>
 <script src="config.js"></script>
 <script type="module" src="app.js"></script>
 </body>
