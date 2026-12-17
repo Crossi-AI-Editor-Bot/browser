@@ -78,7 +78,9 @@
   .foot { display: flex; gap: 16px; align-items: center; padding: 5px 12px; background: var(--panel); border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
   .meter { width: 120px; height: 6px; background: var(--raise); border-radius: 4px; overflow: hidden; }
   .meter > i { display: block; height: 100%; width: 0; background: var(--ok); transition: width .4s, background .4s; }
-  #logpanel { position: absolute; left: 0; right: 0; bottom: 0; max-height: 45%; overflow: auto; z-index: 6; padding: 8px 12px; background: rgba(20,23,28,.95); color: #cfd5e0; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; border-top: 1px solid var(--line); }
+  #boot { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; background: var(--ink); color: var(--text); text-align: center; padding: 20px 20px 46%; }
+  #boot small { display: block; margin-top: 6px; color: var(--muted); max-width: 46ch; }
+  #logpanel { position: absolute; left: 0; right: 0; bottom: 0; max-height: 45%; min-height: 0; overflow: auto; z-index: 6; padding: 8px 12px; background: rgba(20,23,28,.95); color: #cfd5e0; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace; white-space: pre-wrap; border-top: 1px solid var(--line); }
   .foot .sp { margin-left: auto; }
   .foot button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 2px 6px; border-radius: 5px; }
   .foot button:hover { background: var(--raise); color: var(--text); }
@@ -142,6 +144,7 @@
   </div>
   <div id="stage">
     <canvas id="screen" width="800" height="600" tabindex="0"></canvas>
+    <div id="boot" hidden><div><b id="boot-t">Starting engine…</b><small id="boot-s">The first start can take a while. Engine messages appear below.</small></div></div>
     <div id="logpanel" hidden></div>
     <div id="banner" hidden><span id="banner-text"></span><button id="banner-btn">Restart engine</button></div>
   </div>
@@ -321,7 +324,20 @@ $('start').onclick = async () => {
     window.gecko = gecko;
     setStatus('Starting engine…');
     $('app').hidden = false;
-    await gecko.init();
+    log(`env: isolated=${self.crossOriginIsolated} cores=${navigator.hardwareConcurrency} mem=${navigator.deviceMemory ?? '?'}GB jspi=${typeof WebAssembly.promising === 'function'}`);
+    log(navigator.userAgent);
+    log(`cfg: quality=${cfg.quality} jit=${cfg.jit} pool=${cfg.pool || 20} surface=${W}x${H}`);
+    $('boot').hidden = false; $('logpanel').hidden = false;
+    const t0 = Date.now();
+    const tick = setInterval(() => {
+      const s = Math.round((Date.now() - t0) / 1000);
+      $('boot-t').textContent = `Starting engine… ${s}s`;
+      if (s === 60) $('boot-s').textContent = 'Still starting after 60 s. The messages below usually show why. Send me the last lines.';
+    }, 1000);
+    log('init: starting engine');
+    try { await gecko.init(); } finally { clearInterval(tick); }
+    log('init: engine ready');
+    $('boot').hidden = true; $('logpanel').hidden = true;
     URL.revokeObjectURL(wasmUrl); wasmUrl = null;               // drop the 34 MB blob
     $('res').textContent = `${W}×${H}`;
     startHud(); wireUi();
