@@ -161,7 +161,8 @@
 import { Gecko } from './gecko.js';
 
 const $ = (id) => document.getElementById(id);
-const WASM_PARTS = Array.from({ length: 10 }, (_, i) => `wasm/gecko.wasm.zst.${i}`);
+const PART_HASHES = ["b61e3f64d96346a0af65c711c60e5be40301c0ffa11dcd14ddee0f2bdc72e277", "096fe5e344d1c9e1249709405400c2149c32d54d708b007377431acfb0e3c850", "fa412bd91e3699ec39e21ca65f02bc1ef0f99213d843bdcae0eb57345fa82c07", "063c07fa90d9a9858685264e54d30fbbf0bef79494b4f4884b77efb445f646bd", "844320384e7e3262a1b0185928f71965452d4b32db1786a5b5319150a8cae40c", "eda303da99abce998b5a4bc491877e58a0e39eb5b0e32be51f4d7a54076159b5", "4d47d4fd41c3aa5d4d0789471ca8748afa4fa58fade9ad62320cb82156faabb9", "2f0d7bed9b8705b17adcb9119ea160b2ae69a8e4b8ece7216260aeac7a050bf7", "26ce74c8f17f6953c7b9294058d15fe44af6847d666e6aa19bdb8020072940c5", "013da3d8d3a240f69b00c556db271d46d51d5c02867ffa03bdb33bd8766bcc48"];   // SHA-256 of each part
+const WASM_PARTS = PART_HASHES.map((_, i) => `wasm/gecko.wasm.zst.${i}?v=10`);   // ?v= skips stale cached copies of the old 2-part files
 const WASM_TOTAL = 34096446;                    // bytes, used if a server omits Content-Length
 const HEAP_LIMIT = 2147418112;                  // matches the cap patched into gecko.js
 const DEFAULT_WISP = 'wss://wisp-server-workers.crossatrix-663.workers.dev';
@@ -212,23 +213,28 @@ $('start').disabled = !canRun;
 setStatus(canRun ? 'Ready. Downloads about 34 MB once, then it is cached.' : 'This browser cannot run the engine yet. See the notes above.');
 
 /* ---------------- download the wasm in parts (progress + host size limits) ---------------- */
+const hex = (buf) => [...new Uint8Array(buf)].map((x) => x.toString(16).padStart(2, '0')).join('');
 async function fetchWasm(onProgress) {
-  // One small file at a time (3.4 MB each), with retries. Each part is kept as a Blob, which
-  // the browser may back with disk, so nothing large sits in the JS heap until the final read.
+  // One small file at a time, each checked against its SHA-256. A bad or stale part is
+  // re-downloaded bypassing the cache, so a corrupted engine can never reach the decoder.
   const blobs = []; let loaded = 0;
-  for (const url of WASM_PARTS) {
+  for (let i = 0; i < WASM_PARTS.length; i++) {
     let part, last;
     for (let attempt = 1; attempt <= 4 && !part; attempt++) {
       try {
-        const r = await fetch(url, { cache: 'force-cache' });
-        if (!r.ok) throw new Error(`${url} -> HTTP ${r.status}`);
-        part = await r.blob();
-      } catch (e) { last = e; await new Promise((res) => setTimeout(res, 400 * attempt)); }
+        const r = await fetch(WASM_PARTS[i], { cache: attempt === 1 ? 'default' : 'reload' });
+        if (!r.ok) throw new Error(`part ${i}: HTTP ${r.status}`);
+        const b = await r.blob();
+        const h = hex(await crypto.subtle.digest('SHA-256', await b.arrayBuffer()));
+        if (h !== PART_HASHES[i]) throw new Error(`part ${i} is wrong or stale (${b.size} bytes). Upload all 10 files from wasm/`);
+        part = b;
+      } catch (e) { last = e; log(`download: ${e.message} (try ${attempt}/4)`); await new Promise((res) => setTimeout(res, 400 * attempt)); }
     }
     if (!part) throw last;
     blobs.push(part); loaded += part.size;
     onProgress(loaded / WASM_TOTAL);
   }
+  log(`download: all ${WASM_PARTS.length} parts verified (${loaded} bytes)`);
   return URL.createObjectURL(new Blob(blobs, { type: 'application/octet-stream' }));
 }
 
