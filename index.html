@@ -157,7 +157,7 @@
 import { Gecko } from './gecko.js';
 
 const $ = (id) => document.getElementById(id);
-const WASM_PARTS = ['wasm/gecko.wasm.zst.0', 'wasm/gecko.wasm.zst.1'];
+const WASM_PARTS = Array.from({ length: 10 }, (_, i) => `wasm/gecko.wasm.zst.${i}`);
 const WASM_TOTAL = 34096446;                    // bytes, used if a server omits Content-Length
 const HEAP_LIMIT = 2147418112;                  // matches the cap patched into gecko.js
 const DEFAULT_WISP = 'wss://wisp-server-workers.crossatrix-663.workers.dev';
@@ -209,19 +209,23 @@ setStatus(canRun ? 'Ready. Downloads about 34 MB once, then it is cached.' : 'Th
 
 /* ---------------- download the wasm in parts (progress + host size limits) ---------------- */
 async function fetchWasm(onProgress) {
-  const chunks = []; let loaded = 0;
+  // One small file at a time (3.4 MB each), with retries. Each part is kept as a Blob, which
+  // the browser may back with disk, so nothing large sits in the JS heap until the final read.
+  const blobs = []; let loaded = 0;
   for (const url of WASM_PARTS) {
-    const r = await fetch(url, { cache: 'force-cache' });
-    if (!r.ok) throw new Error(`${url} -> HTTP ${r.status}`);
-    const reader = r.body.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value); loaded += value.byteLength;
-      onProgress(loaded / WASM_TOTAL);
+    let part, last;
+    for (let attempt = 1; attempt <= 4 && !part; attempt++) {
+      try {
+        const r = await fetch(url, { cache: 'force-cache' });
+        if (!r.ok) throw new Error(`${url} -> HTTP ${r.status}`);
+        part = await r.blob();
+      } catch (e) { last = e; await new Promise((res) => setTimeout(res, 400 * attempt)); }
     }
+    if (!part) throw last;
+    blobs.push(part); loaded += part.size;
+    onProgress(loaded / WASM_TOTAL);
   }
-  return URL.createObjectURL(new Blob(chunks, { type: 'application/octet-stream' }));
+  return URL.createObjectURL(new Blob(blobs, { type: 'application/octet-stream' }));
 }
 
 /* ---------------- render sizing ---------------- */
