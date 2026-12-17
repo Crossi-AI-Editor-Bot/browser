@@ -125,6 +125,7 @@
     </fieldset>
 
     <button class="primary" id="start" disabled>Start Firefox</button>
+    <button id="wtest" style="margin-top:8px;width:100%;padding:9px;border:1px solid var(--line);border-radius:9px;background:var(--panel);cursor:pointer">Test WISP server (no engine needed)</button>
     <div class="progress" aria-hidden="true"><i id="bar"></i></div>
     <div id="status" role="status" aria-live="polite"></div>
     <div id="log" hidden></div>
@@ -238,6 +239,53 @@ function surfaceSize() {
   if (px > MAX_PIXELS) s *= Math.sqrt(MAX_PIXELS / px);
   return [Math.max(320, Math.round(w * s)), Math.max(240, Math.round(h * s))];
 }
+
+
+/* ---------------- WISP self-test: talks to the server directly, no engine involved ---------------- */
+function wispTest(url, host, port = 80, ms = 9000) {
+  return new Promise((resolve) => {
+    let ws, done = false, stage = 'connecting to the server', text = '';
+    const fin = (m) => { if (done) return; done = true; clearTimeout(timer); try { ws.close(); } catch {} resolve(m); };
+    const timer = setTimeout(() => fin(`TIMEOUT while ${stage}`), ms);
+    try { ws = new WebSocket(url); } catch (e) { return fin('bad URL: ' + e.message); }
+    ws.binaryType = 'arraybuffer';
+    ws.onerror = () => fin(`could not open the WebSocket (${stage}). Wrong address, server down, or blocked`);
+    ws.onclose = (e) => fin(`socket closed (code ${e.code}) while ${stage}`);
+    ws.onopen = () => {
+      stage = 'waiting for the WISP hello';
+      const h = new TextEncoder().encode(host);
+      const c = new Uint8Array(8 + h.length), v = new DataView(c.buffer);
+      v.setUint8(0, 1); v.setUint32(1, 1, true); v.setUint8(5, 1); v.setUint16(6, port, true); c.set(h, 8);
+      ws.send(c);                                              // CONNECT stream 1 -> host:port (TCP)
+      const req = new TextEncoder().encode(`GET / HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+      const d = new Uint8Array(5 + req.length); d[0] = 2; new DataView(d.buffer).setUint32(1, 1, true); d.set(req, 5);
+      ws.send(d);                                              // DATA stream 1: a plain HTTP request
+      stage = `waiting for ${host}:${port} to answer`;
+    };
+    ws.onmessage = (e) => {
+      const b = new Uint8Array(e.data); const t = b[0];
+      if (t === 2) {
+        text += new TextDecoder().decode(b.slice(5));
+        const m = text.match(/^HTTP\/[\d.]+ (\d+)[^\r\n]*/);
+        if (m) fin(`OK: ${host} answered "${m[0]}"`);
+      } else if (t === 4) {
+        const why = { 1: 'unknown reason', 2: 'voluntary close', 3: 'unexpected failure', 0x41: 'invalid info', 0x42: 'host unreachable / DNS failed', 0x43: 'connection timed out', 0x44: 'connection refused', 0x47: 'network error', 0x48: 'host blocked by this server', 0x49: 'connection throttled' }[b[5]] || 'code 0x' + b[5].toString(16);
+        fin(`server refused ${host}:${port}: ${why}`);
+      }
+    };
+  });
+}
+$('wtest').onclick = async () => {
+  const url = $('wisp').value.trim() || DEFAULT_WISP;
+  $('wtest').disabled = true; logEl.hidden = false; logEl.textContent = ''; logBuf.length = 0;
+  log('Testing ' + url);
+  for (const host of ['example.com', 'neverssl.com', 'httpforever.com']) {
+    setStatus('Testing ' + host + '…');
+    log(host + ': ' + await wispTest(url, host));
+  }
+  log('\nIf all fail at "connecting to the server", the WISP address is wrong or the server is down.\nIf they connect but sites are refused, the server cannot reach them (Cloudflare Workers cannot open connections to sites hosted on Cloudflare).\nIf these work, the problem is the page/engine, not the server.');
+  setStatus('Test finished. See the results below.'); $('wtest').disabled = false;
+};
 
 /* ---------------- start ---------------- */
 let gecko, wasmUrl;
